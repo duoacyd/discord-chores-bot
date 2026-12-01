@@ -8,6 +8,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      # the base image is bumped by hand after checking discord.py supports the new python
+      - dependency-name: python
   - package-ecosystem: github-actions
     directory: /
     schedule:

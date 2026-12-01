@@ -57,6 +57,14 @@ case "$ci_state" in
     *) log "CI failed for ${remote_commit:0:7}, not deploying"; exit 1 ;;
 esac
 
+# commits that cannot change the running bot only move the checkout forward, no restart
+changed_files=$(git diff --name-only "$local_commit" "$remote_commit")
+if ! grep -qvE '^(\.github/|README\.md$|tests/|ruff\.toml$|\.dockerignore$)' <<<"$changed_files"; then
+    git merge --ff-only --quiet "$remote_commit"
+    log "fast-forwarded to ${remote_commit:0:7}, only ci, docs or tests changed"
+    exit 0
+fi
+
 log "deploying ${remote_commit:0:7} (was ${local_commit:0:7})"
 status=0
 "$APP_DIR/scripts/deploy.sh" || status=$?
