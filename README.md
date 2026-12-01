@@ -186,21 +186,32 @@ tail -f bot.log
 `config.json` is not tracked in git. The bot writes live stats and vacation flags into it, so the
 server's copy is the source of truth and `config.example.json` is only a template. Keep a backup of it.
 
-Every push to `main` runs CI (lint, tests, a smoke test that loads every cog). On the server,
-`scripts/auto-deploy.sh` runs from cron, and when `origin/main` has a commit that passed CI it calls
-`scripts/deploy.sh`. The deploy script:
+Every push to `main` runs CI on GitHub's machines (lint, tests, a smoke test that loads every cog).
+When they pass, the `image` job builds the Docker image and pushes it to
+`ghcr.io/duoacyd/discord-chores-bot` as `:main` and `:sha-<commit>`. It skips the build when nothing
+the bot runs changed since the published image (only `.github/`, `tests/`, `scripts/`, docs or
+`ruff.toml`), so those commits don't restart the bot.
 
-- builds the new image while the old container keeps running, then swaps it in
+The server pulls; GitHub never connects to it. `scripts/update.sh` runs from cron, and when `:main`
+points to a new image it:
+
+- swaps the container to the new image
 - waits for the container healthcheck (the bot touches a heartbeat file while connected) and checks that all cogs loaded
-- rolls back to the previous image if either check fails
+- rolls back to the previous image if either check fails, and doesn't retry that image (it's recorded in `.failed-image`)
 - postpones itself within 5 minutes of a scheduled post or reminder, because a restart there would skip that message
 
 ```bash
 crontab -e
-# */5 * * * * /home/sysadmin/services/discord-chores-bot/scripts/auto-deploy.sh >> /home/sysadmin/services/discord-chores-bot/auto-deploy.log 2>&1
+# */5 * * * * /home/sysadmin/services/discord-chores-bot/scripts/update.sh >> /home/sysadmin/services/discord-chores-bot/update.log 2>&1
 ```
 
-Manual deploy: `scripts/deploy.sh` (`--no-cache`, `--no-pull`, `--force` to deploy inside the posting window).
+The script never runs `git pull`, so a push can't run anything on the server. The checkout there only
+provides `docker-compose.yml`, `.env`, `config.json`, `data/` and the scripts: after changing one of
+those in git, read the diff and `git pull` on the server by hand.
+
+Deploy now instead of waiting for cron: `scripts/update.sh` (`--force` to deploy inside the posting window).
+Roll back by hand: set `image:` in `docker-compose.yml` on the server to an older `:sha-<commit>` and run
+`docker compose up -d --no-build`. Put `:main` back afterwards, or cron keeps the old one.
 
 ## Development
 

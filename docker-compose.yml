@@ -1,9 +1,11 @@
 services:
   bot:
+    # Built and pushed by the `image` job in .github/workflows/ci.yml on every push to main;
+    # the server runs this (scripts/update.sh pulls it). `--build` builds it locally instead.
+    image: ghcr.io/duoacyd/discord-chores-bot:main
     build:
       context: .
       dockerfile: Dockerfile
-    image: discord-chores-bot:latest
     container_name: discord-chores-bot
     restart: unless-stopped
 

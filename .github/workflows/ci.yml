@@ -31,3 +31,60 @@ jobs:
       - name: Rotation simulation
         # the simulation prompts between scenarios, feed it scenario "A" then enter presses
         run: python tests/test_simulation.py < <(printf 'A\n'; yes '')
+
+  # The server pulls :main from cron (scripts/update.sh); GitHub never connects to it.
+  image:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    # one at a time and in push order, so :main never moves back to older code
+    concurrency:
+      group: image
+      cancel-in-progress: false
+    env:
+      IMAGE: ghcr.io/duoacyd/discord-chores-bot
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check whether the bot itself changed
+        # compared with the commit the published image was built from, not the previous push,
+        # so a skipped or failed build never leaves a code change undeployed
+        id: changes
+        run: |
+          published=$(docker buildx imagetools inspect "$IMAGE:main" \
+            --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}' 2>/dev/null || true)
+          if [[ -n "$published" ]] && git cat-file -e "$published^{commit}" 2>/dev/null \
+            && ! git diff --name-only "$published" HEAD \
+              | grep -qvE '^(\.github/|tests/|scripts/|[^/]*\.md$|ruff\.toml$)'; then
+            echo "image from ${published:0:7} already has everything the bot runs, not rebuilding"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and push
+        if: steps.changes.outputs.build == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE }}:main
+            ${{ env.IMAGE }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
