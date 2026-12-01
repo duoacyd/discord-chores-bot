@@ -26,19 +26,15 @@ echo -e "${NC}\n"
 # Check if test file exists
 if [ ! -f "test_simulation.py" ]; then
     echo -e "${RED}Error: test_simulation.py not found!${NC}"
-    echo -e "${YELLOW}Please copy it from /tmp/test_simulation.py${NC}"
     exit 1
 fi
 
 # Check Python version
-python_version=$(python3 --version 2>&1 | grep -oP '(?<=Python )\d+\.\d+')
-required_version="3.8"
-
-if (( $(echo "$python_version < $required_version" | bc -l) )); then
-    echo -e "${RED}Error: Python $required_version or higher required${NC}"
-    echo -e "${YELLOW}Current version: $python_version${NC}"
+if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)'; then
+    echo -e "${RED}Error: Python 3.12 or higher required${NC}"
     exit 1
 fi
+python_version=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
 
 echo -e "${GREEN}✓ Python $python_version detected${NC}\n"
 

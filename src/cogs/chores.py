@@ -20,17 +20,19 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         self.config_manager = ConfigManager()
         self.schedule_manager = ScheduleManager(self.config_manager)
 
-        # Cache message IDs for reactions (maps message_id -> (chore, flatmate_name))
-        self.message_cache = {}
+        # maps message_id -> (chore, flatmate_name); restored from disk so a restart does not
+        # silently stop reactions on messages that were already posted this week
+        self.message_cache = self.schedule_manager.get_message_cache()
+        self.message_cache_restore_attempted = False
 
-        # Cache for difficulty voting messages (maps message_id -> chore_name)
+        # cache for difficulty voting messages (maps message_id -> chore_name)
         self.difficulty_vote_cache = {}
 
-        # Cache for next week planning (will be initialized when command is used)
-        # Format: {"message_id": id, "flatmates": [(name, index)]}
+        # cache for next week planning (will be initialized when command is used)
+        # format: {"message_id": id, "flatmates": [(name, index)]}
         self.next_week_planning_cache = None
 
-        # Track if instructions have been sent
+        # track if instructions have been sent
         self.instructions_sent = False
         logger.debug("ChoresCog initialized successfully")
 
@@ -50,7 +52,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         logger.info(
             f"Show schedule command invoked by {interaction.user.name} (ID: {interaction.user.id}), detailed: {detailed}")
 
-        # Defer response immediately to prevent timeout
+        # defer response immediately to prevent timeout
         try:
             await interaction.response.defer()
         except discord.errors.NotFound:
@@ -66,23 +68,22 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
             await interaction.followup.send(BotStrings.CMD_NO_SCHEDULE)
             return
 
-        # Create an embed to display the schedule
+        # create an embed to display the schedule
         logger.debug(f"Creating schedule embed with {len(assignments)} assignments")
         embed = self._create_schedule_embed(assignments)
         await interaction.followup.send(embed=embed)
         logger.info("Schedule displayed successfully")
 
-        # If detailed is True, also post individual assignment messages with reactions
+        # if detailed is True, also post individual assignment messages with reactions
         if detailed:
             logger.debug("Posting detailed schedule with individual messages")
-            # Get the chores channel to post in
+            # get the chores channel to post in
             channel = interaction.channel
             logger.debug(f"Using channel for detailed messages: {channel.name} (ID: {channel.id})")
 
-            # Post instructions
             await channel.send(BotStrings.REACTION_INSTRUCTIONS)
 
-            # Send individual messages for each assignment with reaction emojis
+            # send individual messages for each assignment with reaction emojis
             emojis = self.config_manager.get_emoji()
             msg_count = 0
 
@@ -96,21 +97,20 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                 logger.debug(
                     f"Creating assignment message for '{chore}' assigned to {flatmate_name} (ID: {discord_id})")
 
-                # Create the assignment message
                 task_message = BotStrings.TASK_ASSIGNMENT.format(
                     mention=f"<@{discord_id}>",
                     chore=chore
                 )
 
-                # Send message with reactions
                 message = await channel.send(task_message)
                 await message.add_reaction(emojis["completed"])
                 await message.add_reaction(emojis["unavailable"])
                 msg_count += 1
 
-                # Cache the message ID for reaction handling
+                # cache the message ID for reaction handling
                 self.message_cache[message.id] = (chore, flatmate_name)
 
+            self._persist_message_cache()
             logger.info(f"Posted detailed schedule with {msg_count} individual messages")
 
     @app_commands.command(name="next")
@@ -118,11 +118,6 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
     async def next_schedule(self, interaction: discord.Interaction):
         """Generate and post the next chore schedule."""
         logger.info(f"Next schedule command invoked by {interaction.user.name} (ID: {interaction.user.id})")
-
-        # Store old assignments to show what changed
-        old_assignments = self.schedule_manager.get_current_assignments()
-        old_assignments_str = ", ".join(
-            [f"{chore}: {name}" for chore, name in old_assignments.items()]) if old_assignments else "None"
 
         await interaction.response.send_message("Generating new chore schedule...")
         logger.debug(f"Posting new schedule in channel: {interaction.channel.name} (ID: {interaction.channel.id})")
@@ -139,9 +134,10 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         success, message = self.schedule_manager.reset_schedule()
         await interaction.response.send_message(message)
 
-        # Reset the message cache and instructions flag
+        # reset the message cache and instructions flag
         logger.debug("Resetting message cache and instructions flag")
         self.message_cache = {}
+        self._persist_message_cache()
         self.instructions_sent = False
         logger.info("Schedule reset successfully")
 
@@ -150,7 +146,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         """Show the current configuration."""
         logger.info(f"Show config command invoked by {interaction.user.name} (ID: {interaction.user.id})")
 
-        # Defer response immediately to prevent timeout
+        # defer response immediately to prevent timeout
         try:
             await interaction.response.defer()
         except discord.errors.NotFound:
@@ -175,14 +171,13 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
             timestamp=datetime.datetime.now()
         )
 
-        # Add flatmates
         flatmates_str = "\n".join([
             f"• {f['name']} (<@{f['discord_id']}>) {'🏖️ On Vacation' if f.get('on_vacation', False) else ''}"
             for f in flatmates
         ])
         embed.add_field(name="Flatmates", value=flatmates_str or "None", inline=False)
 
-        # Add chores with frequency - Fixed to avoid nested f-string with same quote type
+        # add chores with frequency - Fixed to avoid nested f-string with same quote type
         chores_list = []
         for chore in chores_data:
             freq = chore.get('frequency', 1)
@@ -195,14 +190,12 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         chores_str = "\n".join(chores_list)
         embed.add_field(name="Chores", value=chores_str or "None", inline=False)
 
-        # Add schedule
         embed.add_field(
             name="Posting Schedule",
             value=f"Day: {schedule['day']}\nTime: {schedule['time']}\nTimezone: {schedule['timezone']}",
             inline=False
         )
 
-        # Add reminder settings
         reminder_status = "Enabled" if reminder_settings.get("enabled", True) else "Disabled"
         embed.add_field(
             name="Reminder Settings",
@@ -210,7 +203,6 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
             inline=False
         )
 
-        # Add next week exclusions
         excluded_flatmates = self.schedule_manager.get_excluded_for_next_rotation()
         if excluded_flatmates:
             exclusions_str = "\n".join([f"• {name}" for name in excluded_flatmates])
@@ -276,22 +268,21 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         logger.info(
             f"Vacation command invoked by {interaction.user.name} (ID: {interaction.user.id}), status: {status}, user: {user.name if user else 'self'}")
 
-        # If no user specified, use the command invoker
+        # if no user specified, use the command invoker
         target_user = user or interaction.user
         logger.debug(f"Target user: {target_user.name} (ID: {target_user.id})")
 
-        # Get the flatmate based on Discord ID
+        # get the flatmate based on Discord ID
         flatmate = self.config_manager.get_flatmate_by_discord_id(target_user.id)
         if not flatmate:
             logger.warning(f"User {target_user.name} (ID: {target_user.id}) is not registered as a flatmate")
             await interaction.response.send_message(f"{target_user.display_name} is not registered as a flatmate.")
             return
 
-        # Update vacation status
         success, message = self.config_manager.set_flatmate_vacation(flatmate["name"], status)
         logger.debug(f"Vacation status update result: {success}, message: {message}")
 
-        # If turning off vacation mode, set the "recently returned" flag
+        # if turning off vacation mode, set the "recently returned" flag
         if success and not status:
             logger.debug(f"Setting 'recently_returned' flag for {flatmate['name']}")
             flatmate["recently_returned"] = True
@@ -326,7 +317,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         """Show statistics for yourself or another flatmate."""
         logger.info(f"Show stats command invoked by {interaction.user.name} (ID: {interaction.user.id}), name: {name}")
 
-        # Defer response immediately to prevent timeout
+        # defer response immediately to prevent timeout
         try:
             await interaction.response.defer()
         except discord.errors.NotFound:
@@ -336,7 +327,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
             logger.error(f"Error deferring interaction: {e}")
             return
 
-        # If no name is provided, use the requestor's name
+        # if no name is provided, use the requestor's name
         if not name:
             logger.debug(f"No name provided, using requestor: {interaction.user.name} (ID: {interaction.user.id})")
             flatmate = self.config_manager.get_flatmate_by_discord_id(interaction.user.id)
@@ -348,14 +339,13 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
             name = flatmate["name"]
             logger.debug(f"Using flatmate name: {name}")
 
-        # Get the stats for the specified flatmate
+        # get the stats for the specified flatmate
         stats = self.config_manager.get_flatmate_stats(name)
         if not stats:
             logger.warning(f"No statistics found for flatmate: {name}")
             await interaction.followup.send(f"No statistics found for {name}.")
             return
 
-        # Calculate completion rate
         total_chores = stats["completed"] + stats["skipped"]
         completion_rate = 0
         if total_chores > 0:
@@ -364,7 +354,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         logger.debug(
             f"Stats for {name}: completed={stats['completed']}, reassigned={stats['reassigned']}, skipped={stats['skipped']}, rate={completion_rate}%")
 
-        # Create an embed to display the stats
+        # create an embed to display the stats
         embed = discord.Embed(
             title=BotStrings.STATS_HEADER.format(name=name),
             color=discord.Color.blue(),
@@ -397,7 +387,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         logger.info(
             f"Set difficulty command invoked by {interaction.user.name} (ID: {interaction.user.id}), chore: {chore}, difficulty: {difficulty}")
 
-        # Validate difficulty level
+        # validate difficulty level
         if difficulty < 1 or difficulty > 5:
             logger.warning(f"Invalid difficulty level: {difficulty}")
             await interaction.response.send_message(BotStrings.ERR_DIFFICULTY_RANGE)
@@ -418,13 +408,11 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         logger.info(
             f"Vote difficulty command invoked by {interaction.user.name} (ID: {interaction.user.id}), chore: {chore}")
 
-        # Check if the chore exists
         if chore not in self.config_manager.get_chores():
             logger.warning(f"Chore not found: {chore}")
             await interaction.response.send_message(BotStrings.CHORE_NOT_FOUND)
             return
 
-        # Create an embed for the vote
         embed = discord.Embed(
             title=BotStrings.DIFFICULTY_VOTE_HEADER,
             description=BotStrings.DIFFICULTY_VOTE_INSTRUCTIONS.format(chore=chore) + "\n\n" +
@@ -436,51 +424,48 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         await interaction.response.send_message(embed=embed)
         logger.debug(f"Vote difficulty instructions sent for chore: {chore}")
 
-        # Send a message that users can react to
+        # send a message that users can react to
         message = await interaction.channel.send(BotStrings.DIFFICULTY_VOTE_MESSAGE.format(chore=chore))
         logger.debug(f"Vote message sent, ID: {message.id}")
 
-        # Add reaction emojis
         emojis = self.config_manager.get_emoji()
         for i in range(1, 6):
             emoji_key = f"difficulty_{i}"
             await message.add_reaction(emojis[emoji_key])
             logger.debug(f"Added reaction {emojis[emoji_key]} for difficulty {i}")
 
-        # Store the message ID for later processing
+        # store the message ID for later processing
         self.difficulty_vote_cache[message.id] = chore
         logger.debug(f"Added message ID {message.id} to difficulty vote cache for chore: {chore}")
 
-        # Wait for 5 minutes then tally the votes
+        # wait for 5 minutes then tally the votes
         logger.info(f"Starting 5-minute timer for difficulty vote on chore: {chore}")
         await asyncio.sleep(300)  # 5 minutes
         logger.info(f"Vote time expired for chore: {chore}")
 
         try:
-            # Fetch the updated message with reactions
             logger.debug(f"Fetching updated message: {message.id}")
             updated_message = await interaction.channel.fetch_message(message.id)
 
-            # Count votes
+            # count votes
             vote_counts = {i: 0 for i in range(1, 6)}
             logger.debug("Counting votes")
 
             for reaction in updated_message.reactions:
-                # Skip reactions that aren't difficulty ratings
+                # skip reactions that aren't difficulty ratings
                 if str(reaction.emoji) not in [emojis[f"difficulty_{i}"] for i in range(1, 6)]:
                     logger.debug(f"Skipping non-difficulty reaction: {reaction.emoji}")
                     continue
 
-                # Figure out which difficulty this reaction represents
+                # figure out which difficulty this reaction represents
                 for i in range(1, 6):
                     if str(reaction.emoji) == emojis[f"difficulty_{i}"]:
-                        # Count non-bot votes
+                        # count non-bot votes
                         users = [user async for user in reaction.users() if not user.bot]
                         vote_counts[i] = len(users)
                         logger.debug(f"Difficulty {i} received {vote_counts[i]} votes")
                         break
 
-            # Calculate the average difficulty (weighted average)
             total_votes = sum(vote_counts.values())
             logger.debug(f"Total votes: {total_votes}")
 
@@ -489,16 +474,15 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                 average_difficulty = round(weighted_sum / total_votes)
                 logger.debug(f"Weighted sum: {weighted_sum}, Average difficulty: {average_difficulty}")
 
-                # Ensure it's between 1-5
+                # ensure it's between 1-5
                 average_difficulty = max(1, min(5, average_difficulty))
                 logger.debug(f"Clamped average difficulty: {average_difficulty}")
 
-                # Update the chore difficulty
                 self.config_manager.set_chore_difficulty(chore, average_difficulty)
                 logger.info(
                     f"Updated difficulty for chore '{chore}' to {average_difficulty} based on {total_votes} votes")
 
-                # Announce the result
+                # announce the result
                 await interaction.channel.send(
                     BotStrings.DIFFICULTY_VOTE_RESULT_SUCCESS.format(
                         chore=chore,
@@ -510,7 +494,6 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                 logger.warning(f"No votes were cast for chore: {chore}")
                 await interaction.channel.send(BotStrings.ERR_NO_VOTES_CAST.format(chore=chore))
 
-            # Remove from cache
             self.difficulty_vote_cache.pop(message.id, None)
             logger.debug(f"Removed message ID {message.id} from difficulty vote cache")
 
@@ -526,7 +509,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         """Show and plan who will be included in next week's chore rotation."""
         logger.info(f"Next week planning command invoked by {interaction.user.name} (ID: {interaction.user.id})")
 
-        # Defer response immediately to prevent timeout
+        # defer response immediately to prevent timeout
         try:
             await interaction.response.defer()
         except discord.errors.NotFound:
@@ -536,18 +519,16 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
             logger.error(f"Error deferring interaction: {e}")
             return
 
-        # Get all flatmates who are not on vacation
+        # get all flatmates who are not on vacation
         active_flatmates = self.config_manager.get_active_flatmates()
         if not active_flatmates:
             logger.warning("No active flatmates found for planning")
             await interaction.followup.send(BotStrings.ERR_NEXT_WEEK_NO_ACTIVE)
             return
 
-        # Get excluded flatmates for next rotation
         excluded_flatmates = self.schedule_manager.get_excluded_for_next_rotation()
         logger.debug(f"Currently excluded flatmates: {excluded_flatmates}")
 
-        # Create embed for display
         embed = discord.Embed(
             title=BotStrings.NEXT_WEEK_PLANNING_TITLE,
             description=BotStrings.NEXT_WEEK_PLANNING_DESC,
@@ -555,19 +536,18 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
             timestamp=datetime.datetime.now()
         )
 
-        # Number emojis for selection
+        # number emojis for selection
         number_emojis = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
 
-        # Add fields for each flatmate
         for i, flatmate in enumerate(active_flatmates):
             if i >= len(number_emojis):
                 logger.warning(f"More flatmates than available emojis, skipping flatmate: {flatmate['name']}")
                 break
 
-            # Check if flatmate is already excluded for next rotation
+            # check if flatmate is already excluded for next rotation
             is_excluded = flatmate["name"] in excluded_flatmates
 
-            # For each flatmate, show their status
+            # for each flatmate, show their status
             status = BotStrings.NEXT_WEEK_STATUS_EXCLUDED if is_excluded else BotStrings.NEXT_WEEK_STATUS_INCLUDED
             logger.debug(f"Flatmate {flatmate['name']} status: {status}")
 
@@ -577,25 +557,22 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                 inline=True
             )
 
-        # Add instructions
         embed.add_field(
             name=BotStrings.NEXT_WEEK_INSTRUCTIONS_TITLE,
             value=BotStrings.NEXT_WEEK_INSTRUCTIONS_DESC,
             inline=False
         )
 
-        # Send the message
         message = await interaction.followup.send(embed=embed)
         logger.debug("Next week planning embed sent")
         logger.debug(f"Planning message ID: {message.id}")
 
-        # Add reactions for each flatmate
         for i, flatmate in enumerate(active_flatmates):
             if i < len(number_emojis):
                 await message.add_reaction(number_emojis[i])
                 logger.debug(f"Added reaction {number_emojis[i]} for flatmate {flatmate['name']}")
 
-        # Store message ID and flatmates in cache for reaction handling
+        # store message ID and flatmates in cache for reaction handling
         self.next_week_planning_cache = {
             "message_id": message.id,
             "flatmates": [(f["name"], i) for i, f in enumerate(active_flatmates) if i < len(number_emojis)]
@@ -612,7 +589,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         logger.info(
             f"Set frequency command invoked by {interaction.user.name} (ID: {interaction.user.id}), chore: {chore}, frequency: {frequency}")
 
-        # Validate frequency
+        # validate frequency
         if frequency < 1:
             logger.warning(f"Invalid frequency: {frequency}")
             await interaction.response.send_message(BotStrings.ERR_FREQUENCY_MINIMUM)
@@ -640,7 +617,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         logger.info(
             f"Add chore command invoked by {interaction.user.name} (ID: {interaction.user.id}), name: {name}, frequency: {frequency}")
 
-        # Validate frequency
+        # validate frequency
         if frequency < 1:
             logger.warning(f"Invalid frequency: {frequency}")
             await interaction.response.send_message(BotStrings.ERR_FREQUENCY_MINIMUM)
@@ -662,18 +639,17 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         """Post the weekly chore schedule with individual messages for each flatmate."""
         logger.info("Posting new chore schedule")
 
-        # Generate new schedule
+        # generate new schedule
         logger.debug("Generating new schedule")
         assignments = self.schedule_manager.generate_new_schedule()
         if not assignments:
             logger.warning("Failed to generate schedule: No assignments created")
             return
 
-        # Update last posted date
         logger.debug("Updating last posted date")
         self.schedule_manager.update_last_posted_date()
 
-        # Get the chores channel if not provided
+        # get the chores channel if not provided
         if channel is None:
             logger.debug("No channel provided, getting chores channel from config")
             channel_id = self.config_manager.get_chores_channel_id()
@@ -683,24 +659,22 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                 return
             logger.debug(f"Using channel: {channel.name} (ID: {channel.id})")
 
-        # First, post a header message for the weekly schedule
+        # first, post a header message for the weekly schedule
         logger.debug("Posting schedule header")
         await channel.send(BotStrings.SCHEDULE_HEADER)
 
-        # Then post instructions (only once)
+        # then post instructions (only once)
         if not self.instructions_sent:
             logger.debug("Posting instructions (first time)")
-            instructions_message = await channel.send(BotStrings.REACTION_INSTRUCTIONS)
+            await channel.send(BotStrings.REACTION_INSTRUCTIONS)
             self.instructions_sent = True
         else:
             logger.debug("Instructions already sent")
 
-        # Clear previous message cache
         old_cache_size = len(self.message_cache)
         self.message_cache = {}
         logger.debug(f"Cleared previous message cache ({old_cache_size} entries)")
 
-        # Send individual messages for each assignment
         emojis = self.config_manager.get_emoji()
         logger.debug(f"Sending {len(assignments)} individual assignment messages")
 
@@ -714,38 +688,34 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
             logger.debug(
                 f"Creating assignment message for chore '{chore}' assigned to {flatmate_name} (ID: {discord_id})")
 
-            # Create the assignment message
             task_message = BotStrings.TASK_ASSIGNMENT.format(
                 mention=f"<@{discord_id}>",
                 chore=chore
             )
 
-            # Send the message
             message = await channel.send(task_message)
             logger.debug(f"Assignment message sent, ID: {message.id}")
 
-            # Add reaction emojis for interaction
             await message.add_reaction(emojis["completed"])
             await message.add_reaction(emojis["unavailable"])
             logger.debug(f"Added reactions to message {message.id}: {emojis['completed']} and {emojis['unavailable']}")
 
-            # Cache the message ID for reaction handling
+            # cache the message ID for reaction handling
             self.message_cache[message.id] = (chore, flatmate_name)
             logger.debug(f"Cached message ID {message.id} for chore '{chore}' assigned to {flatmate_name}")
 
+        self._persist_message_cache()
         logger.info(f"Posted new schedule in channel {channel.name} ({channel.id}) with {len(assignments)} assignments")
 
     async def send_reminders(self, channel=None):
         """Send reminders for pending chores."""
         logger.info("Sending reminders for pending chores")
 
-        # Get reminder settings
         reminder_settings = self.config_manager.get_reminder_settings()
         if not reminder_settings.get("enabled", True):
             logger.info("Reminders are disabled, skipping")
             return
 
-        # Get pending chores
         pending_chores = self.schedule_manager.get_pending_chores()
         if not pending_chores:
             logger.info("No pending chores to remind about")
@@ -753,7 +723,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
 
         logger.debug(f"Found {len(pending_chores)} pending chores: {pending_chores}")
 
-        # Get the chores channel if not provided
+        # get the chores channel if not provided
         if channel is None:
             logger.debug("No channel provided, getting chores channel from config")
             channel_id = self.config_manager.get_chores_channel_id()
@@ -763,11 +733,10 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                 return
             logger.debug(f"Using channel: {channel.name} (ID: {channel.id})")
 
-        # Send a reminder header
         logger.debug("Sending reminder header")
         await channel.send(BotStrings.REMINDER_HEADER)
 
-        # Send individual reminders for each pending chore
+        # send individual reminders for each pending chore
         assignments = self.schedule_manager.get_current_assignments()
         reminder_count = 0
 
@@ -785,13 +754,11 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
             discord_id = flatmate["discord_id"]
             logger.debug(f"Creating reminder for chore '{chore}' assigned to {flatmate_name} (ID: {discord_id})")
 
-            # Create the reminder message
             reminder_message = BotStrings.REMINDER_MESSAGE.format(
                 mention=f"<@{discord_id}>",
                 chore=chore
             )
 
-            # Send the message
             await channel.send(reminder_message)
             reminder_count += 1
             logger.debug(f"Sent reminder for chore '{chore}' to {flatmate_name}")
@@ -808,12 +775,11 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
             timestamp=datetime.datetime.now()
         )
 
-        # Add each chore and assigned flatmate to the embed
+        # add each chore and assigned flatmate to the embed
         for chore, flatmate_name in assignments.items():
-            # Get the flatmate's Discord ID to mention them
+            # get the flatmate's Discord ID to mention them
             flatmate = self.config_manager.get_flatmate_by_name(flatmate_name)
 
-            # Get chore frequency
             frequency = self.config_manager.get_chore_frequency(chore)
             freq_text = "" if frequency == 1 else f" (every {frequency} weeks)"
 
@@ -827,40 +793,87 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
 
             embed.add_field(name=f"**{chore}{freq_text}**", value=value, inline=False)
 
-        # Add instructions for reactions
-        emojis = self.config_manager.get_emoji()
         embed.add_field(
             name=BotStrings.EMBED_HOW_TO_RESPOND,
             value=BotStrings.EMBED_REACTIONS_GUIDE,
             inline=False
         )
 
-        # Add footer with last updated time
         embed.set_footer(text=BotStrings.EMBED_SCHEDULE_FOOTER)
         logger.debug("Schedule embed created successfully")
 
         return embed
 
     @commands.Cog.listener()
+    async def on_ready(self):
+        """Rebuild the reaction cache after a restart that had nothing persisted (e.g. the first deploy of persistence)."""
+        if self.message_cache or self.message_cache_restore_attempted:
+            return
+        self.message_cache_restore_attempted = True
+        await self._restore_message_cache_from_history()
+
+    async def _restore_message_cache_from_history(self):
+        """Find this week's assignment messages in the chores channel and track them again."""
+        assignments = self.schedule_manager.get_current_assignments()
+        if not assignments:
+            logger.debug("No current assignments, nothing to restore into the message cache")
+            return
+
+        channel = self.bot.get_channel(self.config_manager.get_chores_channel_id())
+        if not channel:
+            logger.warning("Chores channel not found, cannot restore the message cache")
+            return
+
+        expected_messages = {}
+        for chore, flatmate_name in assignments.items():
+            flatmate = self.config_manager.get_flatmate_by_name(flatmate_name)
+            if not flatmate:
+                continue
+            content = BotStrings.TASK_ASSIGNMENT.format(mention=f"<@{flatmate['discord_id']}>", chore=chore)
+            expected_messages[content] = (chore, flatmate_name)
+
+        try:
+            # assignment messages are posted together, so they sit within the latest few messages
+            async for message in channel.history(limit=100):
+                # exact match on our own text, so only genuine assignment messages are tracked again
+                if message.author.id != self.bot.user.id or message.content not in expected_messages:
+                    continue
+                chore, flatmate_name = expected_messages[message.content]
+                if any(cached == (chore, flatmate_name) for cached in self.message_cache.values()):
+                    continue
+                self.message_cache[message.id] = (chore, flatmate_name)
+        except Exception as e:
+            logger.error(f"Failed to restore message cache from channel history: {e}", exc_info=True)
+            return
+
+        self._persist_message_cache()
+        logger.info(f"Restored {len(self.message_cache)} assignment messages into the message cache")
+
+    def _persist_message_cache(self):
+        """Save the reaction message cache to the schedule data file."""
+        try:
+            self.schedule_manager.save_message_cache(self.message_cache)
+        except Exception as e:
+            logger.error(f"Failed to persist message cache: {e}", exc_info=True)
+
+    @commands.Cog.listener()
     async def on_raw_reaction_add(self, payload):
         """Handle reactions to chore assignment messages."""
-        # Ignore bot reactions
+        # ignore bot reactions
         if payload.user_id == self.bot.user.id:
             logger.debug(f"Ignoring bot reaction from user ID: {payload.user_id}")
             return
 
-        # Check if this is a reaction to one of our tracked messages
+        # check if this is a reaction to one of our tracked messages
         if payload.message_id in self.message_cache:
             logger.info(f"Detected reaction to tracked chore message: {payload.message_id}")
             await self._handle_chore_reaction(payload)
         elif payload.message_id in self.difficulty_vote_cache:
-            # We don't need to do anything here, as voting is handled in the vote_difficulty command
+            # we don't need to do anything here, as voting is handled in the vote_difficulty command
             logger.debug(f"Detected reaction to difficulty vote message: {payload.message_id}")
-            pass
         elif hasattr(self,
                      'next_week_planning_cache') and self.next_week_planning_cache and payload.message_id == self.next_week_planning_cache.get(
                 "message_id"):
-            # Handle reactions to next week planning
             logger.info(f"Detected reaction to next week planning message: {payload.message_id}")
             await self._handle_next_week_planning_reaction(payload)
         else:
@@ -870,13 +883,11 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         """Handle reactions to chore assignment messages."""
         logger.info(f"Handling chore reaction from user ID: {payload.user_id}, emoji: {payload.emoji}")
 
-        # Get the channel
         channel = self.bot.get_channel(payload.channel_id)
         if not channel:
             logger.error(f"Channel not found: {payload.channel_id}")
             return
 
-        # Get the message
         try:
             logger.debug(f"Fetching message: {payload.message_id}")
             message = await channel.fetch_message(payload.message_id)
@@ -890,43 +901,41 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
             logger.error(f"Failed to fetch message: {e}", exc_info=True)
             return
 
-        # Get the user who reacted
         user = self.bot.get_user(payload.user_id)
         if not user:
             logger.warning(f"User not found: {payload.user_id}")
             return
 
-        # Get the chore and assigned flatmate from our cache
+        # get the chore and assigned flatmate from our cache
         chore, assigned_flatmate_name = self.message_cache[payload.message_id]
         logger.debug(f"Cached assignment: chore '{chore}' assigned to {assigned_flatmate_name}")
 
-        # Get the flatmate from the user's Discord ID
+        # get the flatmate from the user's Discord ID
         flatmate = self.config_manager.get_flatmate_by_discord_id(payload.user_id)
         if not flatmate:
-            # Remove reaction if the user is not a flatmate
+            # remove reaction if the user is not a flatmate
             logger.warning(f"User {user.name} (ID: {payload.user_id}) is not a flatmate, removing reaction")
             await message.remove_reaction(payload.emoji, user)
             return
 
-        # Get the emoji configuration
         emojis = self.config_manager.get_emoji()
         emoji_name = str(payload.emoji)
         logger.debug(f"Reaction emoji: {emoji_name}")
 
-        # Check if this is the assigned flatmate or someone else helping out
+        # check if this is the assigned flatmate or someone else helping out
         is_assigned_flatmate = flatmate["name"] == assigned_flatmate_name
 
-        # Handle the reaction based on the emoji
+        # handle the reaction based on the emoji
         if emoji_name == emojis["completed"]:
-            # Check if the chore is still in pending chores
+            # check if the chore is still in pending chores
             pending_chores = self.schedule_manager.get_pending_chores()
             is_pending = chore in pending_chores
 
-            # Get who has already completed this chore
+            # get who has already completed this chore
             completed_by = self.schedule_manager.schedule_data.get("completed_by", {}).get(chore, [])
             has_already_completed = flatmate["name"] in completed_by
 
-            # If the chore is not pending, and this person already completed it, ignore
+            # if the chore is not pending, and this person already completed it, ignore
             if not is_pending and has_already_completed:
                 logger.debug(f"Flatmate {flatmate['name']} has already completed this chore, ignoring")
                 await message.remove_reaction(payload.emoji, user)
@@ -937,12 +946,11 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                 return
 
             if is_assigned_flatmate:
-                # Mark chore as completed by assigned flatmate
+                # mark chore as completed by assigned flatmate
                 logger.info(f"Marking chore '{chore}' as completed by {flatmate['name']}")
                 success, message_text = self.schedule_manager.mark_chore_completed(chore, flatmate["name"])
 
                 if success:
-                    # Send completion message
                     completion_msg = BotStrings.TASK_COMPLETED.format(
                         mention=user.mention,
                         chore=chore
@@ -950,7 +958,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                     await channel.send(completion_msg)
                     logger.info(f"Chore '{chore}' marked as completed by {flatmate['name']}")
 
-                    # Play celebration music
+                    # play celebration music
                     music_cog = self.bot.get_cog("MusicCog")
                     if music_cog:
                         logger.info("Triggering music celebration")
@@ -958,28 +966,27 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                     else:
                         logger.warning("MusicCog not found, cannot play celebration music")
             else:
-                # Another flatmate is completing the chore
+                # another flatmate is completing the chore
                 logger.info(f"Flatmate {flatmate['name']} is completing chore '{chore}'")
 
-                # Mark chore as completed with helper
+                # mark chore as completed with helper
                 success, message_text = self.schedule_manager.mark_chore_completed(
                     chore, assigned_flatmate_name, helper=flatmate["name"]
                 )
 
                 if success:
-                    # Get the assigned flatmate's discord mention
                     assigned_flatmate = self.config_manager.get_flatmate_by_name(assigned_flatmate_name)
                     assigned_mention = f"<@{assigned_flatmate['discord_id']}>" if assigned_flatmate else assigned_flatmate_name
 
-                    # Check if this is an additional completion
+                    # check if this is an additional completion
                     if "additional" in message_text:
-                        # Additional completion message
+                        # additional completion message
                         helper_msg = BotStrings.TASK_COMPLETED_ADDITIONAL_ALT.format(
                             mention=user.mention,
                             chore=chore
                         )
                     else:
-                        # First completion by helper
+                        # first completion by helper
                         helper_msg = BotStrings.TASK_COMPLETED_BY_HELPER_ALT.format(
                             mention=user.mention,
                             chore=chore,
@@ -989,7 +996,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                     await channel.send(helper_msg)
                     logger.info(f"Chore '{chore}' completed by {flatmate['name']} for {assigned_flatmate_name}")
 
-                    # Play celebration music
+                    # play celebration music
                     music_cog = self.bot.get_cog("MusicCog")
                     if music_cog:
                         logger.info("Triggering music celebration")
@@ -997,7 +1004,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                     else:
                         logger.warning("MusicCog not found, cannot play celebration music")
         elif emoji_name == emojis["unavailable"]:
-            # Only the assigned flatmate can mark as unavailable
+            # only the assigned flatmate can mark as unavailable
             if not is_assigned_flatmate:
                 logger.warning(f"User {user.name} tried to mark someone else's chore as unavailable")
                 await message.remove_reaction(payload.emoji, user)
@@ -1007,11 +1014,11 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                 )
                 return
 
-            # Mark the original flatmate as having voted
+            # mark the original flatmate as having voted
             logger.info(f"Marking flatmate {flatmate['name']} as unavailable for chore '{chore}'")
             self.schedule_manager.add_voted_flatmate(flatmate["name"])
 
-            # Randomly reassign the chore
+            # randomly reassign the chore
             logger.debug(f"Randomly reassigning chore '{chore}' from {flatmate['name']}")
             next_flatmate_name = self.schedule_manager.randomly_reassign_chore(
                 chore,
@@ -1019,14 +1026,12 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
             )
 
             if next_flatmate_name:
-                # Get the next flatmate's Discord ID
                 next_flatmate = self.config_manager.get_flatmate_by_name(next_flatmate_name)
 
                 if next_flatmate:
                     next_discord_id = next_flatmate["discord_id"]
                     logger.debug(f"Chore reassigned to {next_flatmate_name} (ID: {next_discord_id})")
 
-                    # Send reassignment notification
                     reassign_msg = BotStrings.TASK_REASSIGNED_FULL.format(
                         original_mention=user.mention,
                         chore=chore,
@@ -1034,7 +1039,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                     )
                     await channel.send(reassign_msg)
 
-                    # Create a new message for the reassigned chore
+                    # create a new message for the reassigned chore
                     new_task_msg = BotStrings.TASK_ASSIGNMENT.format(
                         mention=f"<@{next_discord_id}>",
                         chore=chore
@@ -1042,17 +1047,16 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                     new_message = await channel.send(new_task_msg)
                     logger.debug(f"Created new assignment message, ID: {new_message.id}")
 
-                    # Add reactions to the new message
                     await new_message.add_reaction(emojis["completed"])
                     await new_message.add_reaction(emojis["unavailable"])
                     logger.debug(f"Added reactions to new message {new_message.id}")
 
-                    # Update our message cache
                     self.message_cache[new_message.id] = (chore, next_flatmate_name)
                     logger.debug(f"Cached new message ID {new_message.id} for reassigned chore")
 
-                    # Remove the old message from the cache
+                    # remove the old message from the cache
                     self.message_cache.pop(payload.message_id, None)
+                    self._persist_message_cache()
                     logger.debug(f"Removed old message ID {payload.message_id} from cache")
 
                     logger.info(
@@ -1061,7 +1065,6 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                 logger.warning(f"Failed to reassign chore '{chore}'")
                 await channel.send(BotStrings.ERR_REASSIGN_FAILED.format(chore=chore))
         else:
-            # Remove unrelated reactions
             logger.debug(f"Removing unrelated reaction {emoji_name} from message {payload.message_id}")
             await message.remove_reaction(payload.emoji, user)
 
@@ -1069,20 +1072,18 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         """Handle reactions to next week planning messages."""
         logger.info(f"Handling next week planning reaction from user ID: {payload.user_id}, emoji: {payload.emoji}")
 
-        # Skip if not a tracked message
+        # skip if not a tracked message
         if not hasattr(self,
                        'next_week_planning_cache') or not self.next_week_planning_cache or self.next_week_planning_cache.get(
             "message_id") != payload.message_id:
             logger.debug("Not a tracked planning message, skipping")
             return
 
-        # Get the channel
         channel = self.bot.get_channel(payload.channel_id)
         if not channel:
             logger.error(f"Channel not found: {payload.channel_id}")
             return
 
-        # Get the message
         try:
             logger.debug(f"Fetching message: {payload.message_id}")
             message = await channel.fetch_message(payload.message_id)
@@ -1096,22 +1097,19 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
             logger.error(f"Failed to fetch message: {e}", exc_info=True)
             return
 
-        # Get the user who reacted
         user = self.bot.get_user(payload.user_id)
-        if not user or user.bot:  # Skip if bot reaction
+        if not user or user.bot:  # skip if bot reaction
             logger.debug(f"Skipping reaction from bot or non-existent user: {payload.user_id}")
             return
 
-        # Get emoji
         emoji_name = str(payload.emoji)
         logger.debug(f"Reaction emoji: {emoji_name}")
 
-        # Number emojis for flatmate selection
+        # number emojis for flatmate selection
         number_emojis = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
 
-        # Check if the emoji is a number emoji
+        # check if the emoji is a number emoji
         if emoji_name in number_emojis:
-            # Find the corresponding flatmate
             selected_index = number_emojis.index(emoji_name)
             selected_flatmate = None
             logger.debug(f"Selected index: {selected_index}")
@@ -1128,12 +1126,12 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
 
             logger.debug(f"Selected flatmate: {selected_flatmate}")
 
-            # Toggle the flatmate's exclusion status
+            # toggle the flatmate's exclusion status
             excluded_flatmates = self.schedule_manager.get_excluded_for_next_rotation()
             logger.debug(f"Current excluded flatmates: {excluded_flatmates}")
 
             if selected_flatmate in excluded_flatmates:
-                # Include the flatmate
+                # include the flatmate
                 logger.info(f"Including flatmate {selected_flatmate} in next rotation")
                 self.schedule_manager.include_in_next_rotation(selected_flatmate)
                 await channel.send(
@@ -1144,7 +1142,7 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                     delete_after=5
                 )
             else:
-                # Exclude the flatmate
+                # exclude the flatmate
                 logger.info(f"Excluding flatmate {selected_flatmate} from next rotation")
                 self.schedule_manager.exclude_from_next_rotation(selected_flatmate)
                 await channel.send(
@@ -1155,11 +1153,9 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                     delete_after=5
                 )
 
-            # Update the embed to reflect changes
             logger.debug("Updating planning embed to reflect changes")
             await self._update_next_week_planning_embed(message)
 
-        # Remove the reaction
         logger.debug(f"Removing reaction {emoji_name} from user {user.name}")
         await message.remove_reaction(payload.emoji, user)
 
@@ -1167,15 +1163,13 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
         """Update the next week planning embed to reflect current exclusions."""
         logger.debug(f"Updating next week planning embed for message ID: {message.id}")
 
-        # Get all flatmates who are not on vacation
+        # get all flatmates who are not on vacation
         active_flatmates = self.config_manager.get_active_flatmates()
         logger.debug(f"Found {len(active_flatmates)} active flatmates")
 
-        # Get excluded flatmates for next rotation
         excluded_flatmates = self.schedule_manager.get_excluded_for_next_rotation()
         logger.debug(f"Current excluded flatmates: {excluded_flatmates}")
 
-        # Create updated embed
         embed = discord.Embed(
             title=BotStrings.NEXT_WEEK_PLANNING_TITLE,
             description=BotStrings.NEXT_WEEK_PLANNING_DESC,
@@ -1183,19 +1177,19 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
             timestamp=datetime.datetime.now()
         )
 
-        # Number emojis for selection
+        # number emojis for selection
         number_emojis = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
 
-        # Add fields for each flatmate with updated status
+        # add fields for each flatmate with updated status
         for i, flatmate in enumerate(active_flatmates):
             if i >= len(number_emojis):
                 logger.warning(f"More flatmates than available emojis, skipping flatmate: {flatmate['name']}")
                 break
 
-            # Check if flatmate is excluded for next rotation
+            # check if flatmate is excluded for next rotation
             is_excluded = flatmate["name"] in excluded_flatmates
 
-            # Determine status
+            # determine status
             status = BotStrings.NEXT_WEEK_STATUS_EXCLUDED if is_excluded else BotStrings.NEXT_WEEK_STATUS_INCLUDED
             logger.debug(f"Flatmate {flatmate['name']} status: {status}")
 
@@ -1205,14 +1199,13 @@ class ChoresCog(commands.GroupCog, group_name="chores"):
                 inline=True
             )
 
-        # Add instructions
         embed.add_field(
             name=BotStrings.NEXT_WEEK_INSTRUCTIONS_TITLE,
             value=BotStrings.NEXT_WEEK_INSTRUCTIONS_DESC,
             inline=False
         )
 
-        # Edit the message with the updated embed
+        # edit the message with the updated embed
         await message.edit(embed=embed)
         logger.debug(f"Updated next week planning embed for message ID: {message.id}")
 

@@ -23,16 +23,15 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
         """Check if the user has admin privileges."""
         logger.debug(f"Checking admin privileges for user: {ctx.author.name} (ID: {ctx.author.id})")
 
-        # Get admin role ID from config
         admin_role_id = self.config.get("admin_role_id")
         logger.debug(f"Admin role ID from config: {admin_role_id}")
 
-        # Check if the user has the admin role
+        # check if the user has the admin role
         if admin_role_id and discord.utils.get(ctx.author.roles, id=admin_role_id):
             logger.debug(f"User {ctx.author.name} has admin role")
             return True
 
-        # If admin_role_id is not set, fall back to administrator permission
+        # if admin_role_id is not set, fall back to administrator permission
         has_admin_perm = ctx.author.guild_permissions.administrator
         logger.debug(f"User {ctx.author.name} has administrator permission: {has_admin_perm}")
         return has_admin_perm
@@ -42,14 +41,12 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
         """Show the bot status."""
         logger.info(f"Admin status command invoked by {interaction.user.name} (ID: {interaction.user.id})")
 
-        # Get some stats about the bot
         embed = discord.Embed(
             title="📊 Bot Status",
             color=discord.Color.blue(),
             timestamp=datetime.datetime.now()
         )
 
-        # Add system info
         uptime = datetime.datetime.now() - self.bot.launched_at if hasattr(self.bot, 'launched_at') else 'Unknown'
         guilds_count = len(self.bot.guilds)
 
@@ -63,7 +60,6 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
             inline=False
         )
 
-        # Add chores info
         chores_cog = self.bot.get_cog("ChoresCog")
         if chores_cog:
             logger.debug("Getting schedule info from ChoresCog")
@@ -72,12 +68,11 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
             last_posted_str = "Never" if not last_posted else last_posted
             logger.debug(f"Last posted: {last_posted_str}")
 
-            # Get count of active flatmates (not on vacation)
+            # get count of active flatmates (not on vacation)
             active_flatmates = chores_cog.config_manager.get_active_flatmates()
             total_flatmates = chores_cog.config_manager.get_flatmates()
             logger.debug(f"Active flatmates: {len(active_flatmates)}/{len(total_flatmates)}")
 
-            # Get pending chores
             pending_chores = schedule_manager.get_pending_chores()
             pending_count = len(pending_chores)
             total_chores = len(self.config.get('chores', []))
@@ -92,7 +87,6 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
                 inline=False
             )
 
-            # Add reminder status
             reminder_settings = chores_cog.config_manager.get_reminder_settings()
             reminder_status = "Enabled" if reminder_settings.get("enabled", True) else "Disabled"
             logger.debug(f"Reminder status: {reminder_status}")
@@ -149,7 +143,7 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
 
         if chore:
             logger.debug(f"Testing notification for specific chore: {chore}")
-            # Test notification for specific chore
+            # test notification for specific chore
             assignments = chores_cog.schedule_manager.get_current_assignments()
             if chore not in assignments:
                 logger.warning(f"Chore '{chore}' not found in current assignments")
@@ -166,7 +160,6 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
             discord_id = flatmate.get("discord_id")
             logger.debug(f"Sending test notification to {flatmate_name} (ID: {discord_id}) for chore: {chore}")
 
-            # Send test notification
             await interaction.followup.send(
                 f"{BotStrings.ADMIN_TEST_NOTIFICATION}\n\n"
                 f"Hey <@{discord_id}>, this is a test reminder for your chore: **{chore}**\n\n"
@@ -175,22 +168,19 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
             logger.info(f"Test notification sent for chore '{chore}' to {flatmate_name}")
         else:
             logger.debug("Testing general notification for all chores")
-            # Test general notification for all chores
+            # test general notification for all chores
             assignments = chores_cog.schedule_manager.get_current_assignments()
             if not assignments:
                 logger.warning("No current assignments found")
                 await interaction.followup.send(BotStrings.ERR_NO_ASSIGNMENTS)
                 return
 
-            # Send test header
             await interaction.followup.send(f"{BotStrings.ADMIN_TEST_NOTIFICATION}")
             logger.debug("Sent test notification header")
 
-            # Send test instructions
             await interaction.followup.send(BotStrings.REACTION_INSTRUCTIONS)
             logger.debug("Sent reaction instructions")
 
-            # Send individual test messages
             emojis = chores_cog.config_manager.get_emoji()
             for chore, flatmate_name in assignments.items():
                 flatmate = chores_cog.config_manager.get_flatmate_by_name(flatmate_name)
@@ -201,13 +191,11 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
                 discord_id = flatmate.get("discord_id")
                 logger.debug(f"Sending test assignment for '{chore}' to {flatmate_name} (ID: {discord_id})")
 
-                # Create the test assignment message
                 test_msg = BotStrings.TASK_ASSIGNMENT.format(
                     mention=f"<@{discord_id}>",
                     chore=chore
                 )
 
-                # Send message with reactions
                 message = await channel.send(test_msg)
                 await message.add_reaction(emojis["completed"])
                 await message.add_reaction(emojis["unavailable"])
@@ -250,7 +238,7 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
             await interaction.response.send_message("❌ Chores cog not found.")
             return
 
-        # If no parameters provided, show current settings
+        # if no parameters provided, show current settings
         if status is None and day is None and time is None:
             logger.debug("No parameters provided, showing current settings")
             reminder_settings = chores_cog.config_manager.get_reminder_settings()
@@ -273,8 +261,8 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
 
             embed.add_field(
                 name="Usage",
-                value=f"To update settings, use:\n"
-                      f"`/choresadmin reminders status:True/False day:Day time:HH:MM`",
+                value="To update settings, use:\n"
+                      "`/choresadmin reminders status:True/False day:Day time:HH:MM`",
                 inline=False
             )
 
@@ -282,7 +270,7 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
             logger.info("Displayed current reminder settings")
             return
 
-        # Validate day if provided
+        # validate day if provided
         if day is not None:
             valid_days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
             if day not in valid_days:
@@ -290,14 +278,13 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
                 await interaction.response.send_message(f"❌ Invalid day. Must be one of: {', '.join(valid_days)}")
                 return
 
-        # Validate time if provided
+        # validate time if provided
         if time is not None:
             if not re.match(r'^([01]\d|2[0-3]):([0-5]\d)$', time):
                 logger.warning(f"Invalid time format provided: {time}")
                 await interaction.response.send_message("❌ Invalid time format. Must be in 24-hour format (HH:MM).")
                 return
 
-        # Update reminder settings
         logger.debug(f"Updating reminder settings: status={status}, day={day}, time={time}")
         success, message = chores_cog.config_manager.update_reminder_settings(
             enabled=status,
@@ -337,7 +324,7 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
             f"Edit settings command invoked by {interaction.user.name} (ID: {interaction.user.id}), setting: {setting}, value: {value}")
 
         if not setting:
-            # Show all settings
+            # show all settings
             logger.debug("No setting specified, showing all settings")
             embed = discord.Embed(
                 title="⚙️ Bot Settings",
@@ -346,7 +333,6 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
                 timestamp=datetime.datetime.now()
             )
 
-            # Add general settings
             embed.add_field(
                 name="General Settings",
                 value=f"prefix: {self.config.get('prefix', '!')}\n"
@@ -355,7 +341,6 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
                 inline=False
             )
 
-            # Add schedule settings
             embed.add_field(
                 name="Schedule Settings",
                 value=f"posting_day: {self.config.get('posting_day', 'Monday')}\n"
@@ -364,7 +349,6 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
                 inline=False
             )
 
-            # Add reminder settings
             reminder_settings = self.config.get('reminders', {
                 'enabled': True,
                 'day': 'Friday',
@@ -382,7 +366,6 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
             logger.info("Displayed all settings")
             return
 
-        # Check if setting exists
         valid_settings = [
             "prefix", "chores_channel_id", "admin_role_id",
             "posting_day", "posting_time", "timezone"
@@ -397,7 +380,7 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
             return
 
         if not value:
-            # Show current value
+            # show current value
             logger.debug(f"Showing current value for setting: {setting}")
             current_value = self.config.get(setting, "Not set")
             await interaction.response.send_message(BotStrings.SETTING_CURRENT.format(
@@ -406,7 +389,7 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
             ))
             return
 
-        # Validate and convert values
+        # validate and convert values
         if setting == "chores_channel_id" or setting == "admin_role_id":
             try:
                 logger.debug(f"Converting {setting} value to integer: {value}")
@@ -430,7 +413,7 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
                 return
 
         elif setting == "posting_time":
-            # Validate time format (HH:MM)
+            # validate time format (HH:MM)
             if not re.match(r'^([01]\d|2[0-3]):([0-5]\d)$', value):
                 logger.warning(f"Invalid value for {setting}: {value} - must be in HH:MM format")
                 await interaction.response.send_message(BotStrings.SETTING_INVALID_VALUE.format(
@@ -439,13 +422,11 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
                 ))
                 return
 
-        # Update the setting
         try:
             logger.info(f"Updating setting {setting} to {value}")
             old_value = self.config.get(setting, "Not set")
             self.config[setting] = value
 
-            # Save the updated config
             with open('config.json', 'w', encoding='utf-8') as f:
                 json.dump(self.config, f, indent=2, ensure_ascii=False)
             logger.info(f"Setting updated and saved to config file: {setting} = {value}")
@@ -455,7 +436,7 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
                 value=value
             ))
 
-            # If it's a critical setting, suggest restarting the bot
+            # if it's a critical setting, suggest restarting the bot
             critical_settings = ["prefix", "chores_channel_id", "admin_role_id"]
             if setting in critical_settings:
                 logger.warning(f"Critical setting {setting} changed from {old_value} to {value}")
@@ -490,7 +471,6 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
             await interaction.response.send_message("❌ Chores cog not found.")
             return
 
-        # Get all flatmates
         flatmates = chores_cog.config_manager.get_flatmates()
         logger.debug(f"Found {len(flatmates)} flatmates")
 
@@ -506,7 +486,6 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
                 logger.warning(f"No stats found for flatmate: {flatmate['name']}")
                 continue
 
-            # Calculate completion rate
             total_chores = stats["completed"] + stats["skipped"]
             completion_rate = 0
             if total_chores > 0:
@@ -515,7 +494,6 @@ class AdminCog(commands.GroupCog, group_name="choresadmin"):
             logger.debug(
                 f"Stats for {flatmate['name']}: completed={stats['completed']}, reassigned={stats['reassigned']}, skipped={stats['skipped']}, rate={completion_rate}%")
 
-            # Add field for this flatmate
             embed.add_field(
                 name=flatmate["name"],
                 value=f"Completed: {stats['completed']}\n"

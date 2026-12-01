@@ -5,10 +5,6 @@ import os
 import random
 from pathlib import Path
 
-import discord
-
-from src.utils.strings import BotStrings
-
 logger = logging.getLogger('chores-bot')
 
 
@@ -56,7 +52,8 @@ class ScheduleManager:
             "pending_chores": [],
             "excluded_for_next_rotation": [],
             "last_rotation_week": {},
-            "completed_by": {}
+            "completed_by": {},
+            "message_cache": {}
         }
         return default_data
 
@@ -66,13 +63,31 @@ class ScheduleManager:
         try:
             Path(os.path.dirname(self.data_file)).mkdir(parents=True, exist_ok=True)
 
-            with open(self.data_file, 'w', encoding='utf-8') as f:
+            # write to a temp file and swap it in so a crash mid-write cannot leave truncated json,
+            # which the loader would treat as corrupt and replace with empty default data
+            temp_file = f"{self.data_file}.tmp"
+            with open(temp_file, 'w', encoding='utf-8') as f:
                 json.dump(data or self.schedule_data, f, indent=2, ensure_ascii=False)
+            os.replace(temp_file, self.data_file)
             logger.info(f"Schedule data saved successfully to {self.data_file}")
             return True
         except Exception as e:
             logger.error(f"Failed to save schedule data: {e}", exc_info=True)
             raise
+
+    def get_message_cache(self):
+        """Return the persisted reaction message cache as {message_id: (chore, flatmate_name)}."""
+        raw_cache = self.schedule_data.get("message_cache", {})
+        logger.debug(f"Loaded {len(raw_cache)} cached chore messages from schedule data")
+        return {int(message_id): (chore, flatmate_name) for message_id, (chore, flatmate_name) in raw_cache.items()}
+
+    def save_message_cache(self, message_cache):
+        """Persist the reaction message cache so reactions keep working after a restart."""
+        # json keys must be strings, so ids are converted back to int in get_message_cache
+        self.schedule_data["message_cache"] = {
+            str(message_id): [chore, flatmate_name] for message_id, (chore, flatmate_name) in message_cache.items()
+        }
+        self._save_schedule_data()
 
     def get_last_posted_date(self):
         """Get the date when the schedule was last posted."""
@@ -217,7 +232,6 @@ class ScheduleManager:
         """
         logger.info("Generating new chore schedule with simple rotation")
 
-        # Store current assignments as previous
         current_assignments = self.get_current_assignments()
         if current_assignments:
             logger.debug(f"Storing current assignments as previous: {current_assignments}")
@@ -226,7 +240,7 @@ class ScheduleManager:
         previous_assignments = self.get_previous_assignments()
         logger.debug(f"Previous assignments: {previous_assignments}")
 
-        # Get active flatmates (not on vacation, not excluded)
+        # get active flatmates (not on vacation, not excluded)
         all_active_flatmates = self.config_manager.get_active_flatmates()
         logger.debug(f"Found {len(all_active_flatmates)} active flatmates (not on vacation)")
 
@@ -240,11 +254,10 @@ class ScheduleManager:
             logger.warning("Cannot generate schedule: No flatmates available")
             return {}
 
-        # Get current week for frequency checks
         current_week = datetime.datetime.now().isocalendar()[1]
         logger.debug(f"Current week number: {current_week}")
 
-        # Determine which chores should appear this week based on frequency
+        # determine which chores should appear this week based on frequency
         chores_data = self.config_manager.get_chores_data()
         logger.debug(f"Got {len(chores_data)} chores with frequency data")
 
@@ -268,39 +281,38 @@ class ScheduleManager:
             logger.warning("Cannot generate schedule: No eligible chores for this week")
             return {}
 
-        # Initialize rotation_indices if not present
         if "rotation_indices" not in self.schedule_data:
             self.schedule_data["rotation_indices"] = {}
 
-        # For new chores, stagger the starting position
+        # for new chores, stagger the starting position
         for i, chore in enumerate(eligible_chores):
             if chore not in self.schedule_data["rotation_indices"]:
-                # Stagger: first chore starts at 0, second at 1, etc.
+                # stagger: first chore starts at 0, second at 1, etc.
                 self.schedule_data["rotation_indices"][chore] = i % len(flatmates)
                 logger.debug(f"Initializing rotation index for '{chore}' to {i % len(flatmates)}")
 
         new_assignments = {}
 
-        # Track how many chores each flatmate has been assigned this week
+        # track how many chores each flatmate has been assigned this week
         flatmate_chore_count = {f["name"]: 0 for f in flatmates}
 
-        # Simple rotation: for each chore, assign to the next person in rotation
-        # This ensures chores are distributed across flatmates each week
+        # simple rotation: for each chore, assign to the next person in rotation
+        # this ensures chores are distributed across flatmates each week
         for i, chore in enumerate(eligible_chores):
-            # Get current rotation index for this chore
+            # get current rotation index for this chore
             rotation_index = self.schedule_data["rotation_indices"].get(chore, i % len(flatmates))
 
-            # Ensure the rotation index is within bounds
+            # ensure the rotation index is within bounds
             if rotation_index >= len(flatmates):
                 rotation_index = rotation_index % len(flatmates)
 
-            # Walk forward to find a flatmate without a chore this week
+            # walk forward to find a flatmate without a chore this week
             attempts = 0
             while flatmates[rotation_index % len(flatmates)]["name"] in new_assignments.values():
                 rotation_index += 1
                 attempts += 1
                 if attempts >= len(flatmates):
-                    # More chores than flatmates — assign to whoever has done the least
+                    # more chores than flatmates — assign to whoever has done the least
                     # historically (completed + helped), so heavy contributors get a break
                     def _effort(idx):
                         s = self.config_manager.get_flatmate_stats(flatmates[idx]["name"]) or {}
@@ -314,7 +326,7 @@ class ScheduleManager:
 
             logger.info(f"Assigned '{chore}' to {assigned_flatmate['name']} (rotation index: {rotation_index})")
 
-            # Increment rotation index for next week (with wraparound)
+            # increment rotation index for next week (with wraparound)
             self.schedule_data["rotation_indices"][chore] = (rotation_index + 1) % len(flatmates)
 
         logger.info(f"Final assignments: {new_assignments}")
@@ -322,23 +334,18 @@ class ScheduleManager:
 
         self.schedule_data["current_assignments"] = new_assignments
 
-        # Reset voted flatmates list
         logger.debug("Resetting voted flatmates list for new schedule")
         self.schedule_data["voted_flatmates"] = []
 
-        # Set all chores as pending
         logger.debug(f"Setting pending chores to all {len(new_assignments)} chores")
         self.schedule_data["pending_chores"] = list(new_assignments.keys())
 
-        # Initialize completed_by tracking
         logger.debug("Initializing completed_by tracking")
         self.schedule_data["completed_by"] = {chore: [] for chore in new_assignments.keys()}
 
-        # Clear exclusions after generating schedule
         logger.debug("Clearing exclusions after generating schedule")
         self.clear_next_rotation_exclusions()
 
-        # Clear recently_returned flags
         for flatmate in self.config_manager.get_flatmates():
             if flatmate.get("recently_returned", False):
                 logger.debug(f"Resetting 'recently_returned' flag for {flatmate['name']}")
@@ -388,7 +395,7 @@ class ScheduleManager:
             logger.warning("No eligible flatmates for reassignment")
             return None
 
-        # Update statistics for the original flatmate (SKIPPED)
+        # update statistics for the original flatmate (SKIPPED)
         logger.info(f"Updating SKIPPED statistics for {excluding_flatmate}")
         self.config_manager.update_flatmate_stats(excluding_flatmate, "skipped")
 
@@ -401,7 +408,7 @@ class ScheduleManager:
 
         self.add_voted_flatmate(next_flatmate["name"])
 
-        # Update statistics for the new flatmate (REASSIGNED)
+        # update statistics for the new flatmate (REASSIGNED)
         logger.info(f"Updating REASSIGNED statistics for {next_flatmate['name']}")
         self.config_manager.update_flatmate_stats(next_flatmate["name"], "reassigned")
 
@@ -430,7 +437,7 @@ class ScheduleManager:
 
             if completer in completed_by:
                 logger.warning(f"Chore '{chore}' already marked as completed by {completer}")
-                return False, f"You've already completed this chore"
+                return False, "You've already completed this chore"
 
             logger.info(f"Chore '{chore}' already completed, but allowing {completer} to mark it again")
 
@@ -451,7 +458,7 @@ class ScheduleManager:
             self._save_schedule_data()
             return True, "Chore marked as completed (additional)"
 
-        # First completion
+        # first completion
         self.schedule_data["pending_chores"].remove(chore)
 
         if "completed_by" not in self.schedule_data:
@@ -484,7 +491,8 @@ class ScheduleManager:
             "rotation_indices": {},
             "voted_flatmates": [],
             "pending_chores": [],
-            "excluded_for_next_rotation": []
+            "excluded_for_next_rotation": [],
+            "message_cache": {}
         }
         self._save_schedule_data()
         logger.info("Schedule has been reset")

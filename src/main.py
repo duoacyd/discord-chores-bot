@@ -11,7 +11,6 @@ from discord.ext import commands
 
 from src.utils.connection_handler import ConnectionHandler
 
-# Set up logging
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
@@ -90,16 +89,16 @@ class ChoresBot(commands.Bot):
         self.config = config
         self.token = token
 
-        # Connection tracking
+        # connection tracking
         self.reconnect_attempts = 0
         self.max_reconnect_attempts = 10
         self.last_disconnect_time = None
         self.bot_ready = False
 
-        # Connection handler for monitoring
+        # connection handler for monitoring
         self.connection_handler = None
 
-        # Enhanced intents for better connection stability
+        # enhanced intents for better connection stability
         intents = discord.Intents.default()
         intents.message_content = True
         intents.members = True
@@ -110,11 +109,11 @@ class ChoresBot(commands.Bot):
         logger.debug(f"Bot configured with prefix: {config['prefix']}")
 
         super().__init__(
-            command_prefix=commands.when_mentioned,  # Only respond to @mentions for prefix commands
+            command_prefix=commands.when_mentioned,  # only respond to @mentions for prefix commands
             intents=intents,
             help_command=None,
-            heartbeat_timeout=60.0,  # Increased timeout for unstable connections
-            max_messages=1000  # Limit message cache to reduce memory usage
+            heartbeat_timeout=60.0,  # increased timeout for unstable connections
+            max_messages=1000  # limit message cache to reduce memory usage
         )
 
         self.launched_at = datetime.datetime.now()
@@ -126,7 +125,6 @@ class ChoresBot(commands.Bot):
 
         loaded_cogs = []
 
-        # Load all cogs with error handling
         cogs = [
             ("src.cogs.chores", "chores"),
             ("src.cogs.admin", "admin"),
@@ -144,23 +142,22 @@ class ChoresBot(commands.Bot):
 
         logger.info(f"Cog loading completed. Loaded cogs: {', '.join(loaded_cogs)}")
 
-        # Initialize connection handler
         logger.info("Initializing connection handler")
         self.connection_handler = ConnectionHandler(self)
         self.loop.create_task(self.connection_handler.monitor_connection_health())
+        self.loop.create_task(self.connection_handler.write_heartbeat())
         logger.info("Connection monitoring started")
 
-        # Schedule tasks
+        # schedule tasks
         logger.info("Creating task for first chore post")
         self.loop.create_task(self.schedule_first_chore_post())
 
         logger.info("Creating task for first reminder")
         self.loop.create_task(self.schedule_first_reminder())
 
-        # Sync slash commands
+        # sync slash commands
         try:
             logger.info("Syncing slash commands with Discord")
-            # Log all commands before sync
             all_commands = self.tree.get_commands()
             logger.info(f"Commands in tree before sync: {len(all_commands)}")
             for cmd in all_commands:
@@ -187,15 +184,14 @@ class ChoresBot(commands.Bot):
         for guild in self.guilds:
             logger.debug(f"Connected to guild: {guild.name} (ID: {guild.id})")
 
-        # Reset reconnection counter on successful connection
         self.reconnect_attempts = 0
         self.bot_ready = True
 
-        # Notify connection handler
+        # notify connection handler
         if self.connection_handler:
             await self.connection_handler.on_connect()
 
-        activity_text = f"/choreshelp show"
+        activity_text = "/choreshelp show"
         logger.info(f"Setting bot activity status to: {activity_text}")
         await self.change_presence(
             activity=discord.Activity(
@@ -214,7 +210,7 @@ class ChoresBot(commands.Bot):
         logger.warning(
             f"⚠️ Bot disconnected from Discord (attempt {self.reconnect_attempts}/{self.max_reconnect_attempts})")
 
-        # Notify connection handler
+        # notify connection handler
         if self.connection_handler:
             await self.connection_handler.on_disconnect()
 
@@ -233,7 +229,7 @@ class ChoresBot(commands.Bot):
         self.reconnect_attempts = 0
         self.bot_ready = True
 
-        # Notify connection handler
+        # notify connection handler
         if self.connection_handler:
             await self.connection_handler.on_resumed()
 
@@ -241,7 +237,7 @@ class ChoresBot(commands.Bot):
         """Called when bot establishes connection to Discord."""
         logger.info("🔗 Bot connected to Discord gateway")
 
-        # Notify connection handler
+        # notify connection handler
         if self.connection_handler:
             await self.connection_handler.on_connect()
 
@@ -299,7 +295,7 @@ class ChoresBot(commands.Bot):
             await chores_cog.post_schedule()
             logger.info("First chore schedule posted successfully")
 
-            # Schedule weekly posts
+            # schedule weekly posts
             logger.info("Setting up recurring weekly chore posts")
             while True:
                 one_week_seconds = 7 * 24 * 60 * 60
@@ -368,7 +364,7 @@ class ChoresBot(commands.Bot):
             else:
                 logger.error(f"Chores channel not found: {channel_id}")
 
-            # Schedule weekly reminders
+            # schedule weekly reminders
             logger.info("Setting up recurring weekly reminders")
             while True:
                 one_week_seconds = 7 * 24 * 60 * 60

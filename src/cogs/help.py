@@ -22,7 +22,7 @@ class HelpCog(commands.GroupCog, group_name="choreshelp"):
         logger.info(f"Help command invoked by {interaction.user.name} (ID: {interaction.user.id}), command: {command}")
 
         if command:
-            # Call the appropriate help function based on the command parameter
+            # call the appropriate help function based on the command parameter
             logger.debug(f"Help requested for specific command: {command}")
             if command == "chores":
                 await self.help_chores(interaction)
@@ -47,39 +47,39 @@ class HelpCog(commands.GroupCog, group_name="choreshelp"):
                 await interaction.response.send_message(f"No help available for command: {command}")
             return
 
-        # General help
+        # general help
         logger.debug("Showing general help information")
         embed = discord.Embed(
             title="🤖 Chores Bot Help",
-            description=f"Welcome to the Chores Bot! Here's how to use me:",
+            description="Welcome to the Chores Bot! Here's how to use me:",
             color=discord.Color.blue(),
             timestamp=datetime.datetime.now()
         )
 
-        # Basic commands
+        # basic commands
         embed.add_field(
             name="📋 Basic Commands",
-            value=f"`/chores show` - Show the current chore schedule\n"
-                  f"`/chores config` - Show the current configuration\n"
-                  f"`/chores vacation status:True/False [user:@user]` - Enable/disable vacation mode for yourself or someone else\n"
-                  f"`/chores next_week` - Plan who will be included in next week's chore rotation\n"
-                  f"`/chores stats [name]` - Show your statistics or another flatmate's",
+            value="`/chores show` - Show the current chore schedule\n"
+                  "`/chores config` - Show the current configuration\n"
+                  "`/chores vacation status:True/False [user:@user]` - Enable/disable vacation mode for yourself or someone else\n"
+                  "`/chores next_week` - Plan who will be included in next week's chore rotation\n"
+                  "`/chores stats [name]` - Show your statistics or another flatmate's",
             inline=False
         )
 
-        # Admin commands
+        # admin commands
         embed.add_field(
             name="⚙️ Admin Commands",
-            value=f"`/choresadmin status` - Show bot status\n"
-                  f"`/choresadmin reminders` - Configure reminder settings\n"
-                  f"`/choresadmin test_reminder` - Test the reminder system\n"
-                  f"`/choresadmin stats_summary` - Show statistics for all flatmates\n"
-                  f"`/chores set_difficulty chore:X difficulty:Y` - Set difficulty for chore\n"
-                  f"`/chores vote_difficulty chore:X` - Start a vote on chore difficulty",
+            value="`/choresadmin status` - Show bot status\n"
+                  "`/choresadmin reminders` - Configure reminder settings\n"
+                  "`/choresadmin test_reminder` - Test the reminder system\n"
+                  "`/choresadmin stats_summary` - Show statistics for all flatmates\n"
+                  "`/chores set_difficulty chore:X difficulty:Y` - Set difficulty for chore\n"
+                  "`/chores vote_difficulty chore:X` - Start a vote on chore difficulty",
             inline=False
         )
 
-        # Reactions
+        # reactions
         emojis = self.config.get("emoji", {"completed": "✅", "unavailable": "❌"})
         embed.add_field(
             name="👍 Reaction Usage",
@@ -88,11 +88,11 @@ class HelpCog(commands.GroupCog, group_name="choreshelp"):
             inline=False
         )
 
-        # Instructions for more help
+        # instructions for more help
         embed.add_field(
             name="📚 More Help",
-            value=f"For more detailed help on a specific command, use `/choreshelp show command:command_name`.\n"
-                  f"Available command names: chores, choresadmin, reactions, status, vacation, statistics, difficulty, reminders, next_week",
+            value="For more detailed help on a specific command, use `/choreshelp show command:command_name`.\n"
+                  "Available command names: chores, choresadmin, reactions, status, vacation, statistics, difficulty, reminders, next_week",
             inline=False
         )
 
@@ -110,7 +110,7 @@ class HelpCog(commands.GroupCog, group_name="choreshelp"):
             timestamp=datetime.datetime.now()
         )
 
-        # Basic commands
+        # basic commands
         embed.add_field(
             name="/chores show",
             value="Show the current chore schedule.",
@@ -209,7 +209,7 @@ class HelpCog(commands.GroupCog, group_name="choreshelp"):
             timestamp=datetime.datetime.now()
         )
 
-        # Admin commands
+        # admin commands
         embed.add_field(
             name="/choresadmin status",
             value="Show the bot status.",
@@ -288,7 +288,7 @@ class HelpCog(commands.GroupCog, group_name="choreshelp"):
             timestamp=datetime.datetime.now()
         )
 
-        # Reactions
+        # reactions
         embed.add_field(
             name=f"{emojis['completed']} Mark as Completed",
             value="React with this emoji to mark your assigned chore as completed.",
@@ -302,7 +302,6 @@ class HelpCog(commands.GroupCog, group_name="choreshelp"):
             inline=False
         )
 
-        # Add some examples
         embed.add_field(
             name="📝 Examples",
             value="1. The bot will send you a personal message with your assigned chore.\n"

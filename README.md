@@ -26,7 +26,7 @@ A Discord bot designed to manage and track chores for flatmates sharing an apart
 
 1. Clone the repository:
    ```bash
-   git clone git@github.com:martinszuc/discord-chores-bot.git
+   git clone git@github.com:duoacyd/discord-chores-bot.git
    cd discord-chores-bot
    ```
 
@@ -39,7 +39,7 @@ A Discord bot designed to manage and track chores for flatmates sharing an apart
 
 4. Build and run with Docker Compose:
    ```bash
-   docker-compose up -d
+   docker compose up -d
    ```
 
 ## Discord Bot Setup
@@ -180,6 +180,27 @@ If you're running directly with Python:
 ```bash
 tail -f bot.log
 ```
+
+## Deployment
+
+`config.json` is not tracked in git. The bot writes live stats and vacation flags into it, so the
+server's copy is the source of truth and `config.example.json` is only a template. Keep a backup of it.
+
+Every push to `main` runs CI (lint, tests, a smoke test that loads every cog). On the server,
+`scripts/auto-deploy.sh` runs from cron, and when `origin/main` has a commit that passed CI it calls
+`scripts/deploy.sh`. The deploy script:
+
+- builds the new image while the old container keeps running, then swaps it in
+- waits for the container healthcheck (the bot touches a heartbeat file while connected) and checks that all cogs loaded
+- rolls back to the previous image if either check fails
+- postpones itself within 5 minutes of a scheduled post or reminder, because a restart there would skip that message
+
+```bash
+crontab -e
+# */5 * * * * /home/sysadmin/services/discord-chores-bot/scripts/auto-deploy.sh >> /home/sysadmin/services/discord-chores-bot/auto-deploy.log 2>&1
+```
+
+Manual deploy: `scripts/deploy.sh` (`--no-cache`, `--no-pull`, `--force` to deploy inside the posting window).
 
 ## Development
 

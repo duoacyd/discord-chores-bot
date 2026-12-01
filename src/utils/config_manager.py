@@ -183,7 +183,7 @@ class ConfigManager:
                 "skipped": 0
             }
 
-        # Ensure helped stat exists for older configs
+        # ensure helped stat exists for older configs
         if "helped" not in flatmate["stats"]:
             flatmate["stats"]["helped"] = 0
 
@@ -216,7 +216,7 @@ class ConfigManager:
             }
             self.save_config()
 
-        # Ensure helped stat exists for older configs
+        # ensure helped stat exists for older configs
         if "helped" not in flatmate["stats"]:
             flatmate["stats"]["helped"] = 0
             self.save_config()

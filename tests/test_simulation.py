@@ -10,7 +10,6 @@ import random
 import sys
 from pathlib import Path
 
-# Add parent directory to path
 parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, parent_dir)
 
@@ -163,7 +162,7 @@ class ChoresSimulation:
             print(f"\n{Colors.YELLOW}⚠ Cleanup warning: {e}{Colors.END}")
 
 
-# Test Scenarios
+# test Scenarios
 
 def test_scenario_1():
     """Everyone completes their chores"""

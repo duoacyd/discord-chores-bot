@@ -35,11 +35,12 @@ services:
       - .env
 
     healthcheck:
-      test: ["CMD", "python", "-c", "import sys; sys.exit(0)"]
-      interval: 2m
-      timeout: 30s
-      retries: 5
-      start_period: 30s
+      # the bot rewrites this file every minute while connected (see ConnectionHandler.write_heartbeat)
+      test: ["CMD", "python", "-c", "import os, sys, time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/chores-bot-heartbeat') < 180 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
 
     mem_limit: "1g"
     mem_reservation: "512m"
